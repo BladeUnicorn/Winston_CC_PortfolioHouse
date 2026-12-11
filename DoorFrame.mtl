@@ -1,0 +1,14 @@
+# Blender 5.3.0 MTL File: 'lowpoly animated doors .blend'
+# www.blender.org
+
+newmtl Material
+Ka 1.000000 1.000000 1.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd C:/Users/29450/Desktop/CC Lab/Origin Story/lowpoly-animated-doors-blender-file/textures/animated_door_texture_(11).png
+map_Ks C:/Users/29450/Desktop/CC Lab/Origin Story/lowpoly-animated-doors-blender-file/textures/animated_door_spec_(1)_(1).png
+map_Ns C:/Users/29450/Desktop/CC Lab/Origin Story/lowpoly-animated-doors-blender-file/textures/animated_door_roughness_(2)_(1).png
+map_refl C:/Users/29450/Desktop/CC Lab/Origin Story/lowpoly-animated-doors-blender-file/textures/animated_door_metallic.png
+map_Bump -bm 1.000000 C:/Users/29450/Desktop/CC Lab/Origin Story/lowpoly-animated-doors-blender-file/textures/animated_door_normal_(4).png

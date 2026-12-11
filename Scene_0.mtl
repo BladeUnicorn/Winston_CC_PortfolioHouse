@@ -1,0 +1,91 @@
+newmtl initialShadingGroup
+illum 4
+Kd 0.50 0.50 0.50
+Ka 0.00 0.00 0.00
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl lambert2SG
+illum 4
+Kd 0.00 0.00 0.00
+Ka 0.00 0.00 0.00
+Tf 1.00 1.00 1.00
+map_Kd Pattern_0.png
+Ni 1.00
+newmtl lambert3SG
+illum 4
+Kd 0.20 0.13 0.10
+Ka 0.00 0.00 0.00
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl lambert4SG
+illum 4
+Kd 0.00 0.00 0.00
+Ka 0.00 0.00 0.00
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model:mat11
+illum 4
+Kd 0.00 0.59 0.53
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model:mat14
+illum 4
+Kd 1.00 0.34 0.13
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model:mat22
+illum 4
+Kd 0.62 0.62 0.62
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model:mat23
+illum 4
+Kd 0.10 0.10 0.10
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model:mat25
+illum 4
+Kd 1.00 0.92 0.23
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model1:mat11
+illum 4
+Kd 0.00 0.59 0.53
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model1:mat14
+illum 4
+Kd 1.00 0.34 0.13
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model1:mat22
+illum 4
+Kd 0.62 0.62 0.62
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model1:mat23
+illum 4
+Kd 0.10 0.10 0.10
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl model1:mat25
+illum 4
+Kd 1.00 0.92 0.23
+Ka 0.40 0.40 0.40
+Tf 1.00 1.00 1.00
+Ni 1.00
+newmtl pasted__red_velvetSG
+illum 4
+Kd 0.27 0.00 0.00
+Ka 0.00 0.00 0.00
+Tf 1.00 1.00 1.00
+Ni 1.00
