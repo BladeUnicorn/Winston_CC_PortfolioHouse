@@ -43,19 +43,25 @@
     }
   };
 
+  const MUSIC_DEBUG = false;
+
   const original = {
     setup, draw, prepareLevels, updateFinalGraphics,
     copySketchFrame, showSketchStatus, resetSketchFrames,
     getSketchStatus, updateHUD, updateMovement, updateLook,
-    tryDoor, beginArtMode, resetPlayer, loadEverything, windowResized,
-    syncSketchSources, updateDoorAnimation, updateCamera,
-    drawDoorFrameAt, drawDoorPanelAt, drawSketchPlane, drawPortal
+    tryDoor, beginArtMode, resetPlayer, loadEverything,
+    windowResized, syncSketchSources, updateDoorAnimation,
+    updateCamera, drawDoorFrameAt, drawDoorPanelAt,
+    drawSketchPlane, drawPortal
   };
 
   let mode = "navigation";
 
-  let passwordPanel, passwordForm, passwordInput, passwordMessage, passwordSubmit;
-  let endingNotice, endingRenderer, endingScene, endingCamera, endingAsset;
+  let passwordPanel, passwordForm, passwordInput;
+  let passwordMessage, passwordSubmit;
+
+  let endingNotice, endingRenderer, endingScene;
+  let endingCamera, endingAsset;
 
   let endingPromise = null;
   let endingStarted = 0;
@@ -72,17 +78,13 @@
   let previousNear = 2;
 
   let musicAudio = null;
-  let musicContext = null;
-  let musicSource = null;
-  let musicGain = null;
+  let musicDebugPanel = null;
 
   let musicInitialized = false;
   let musicStarted = false;
-  let musicPlayPending = false;
   let musicAutoplayBlocked = false;
   let musicManuallyPaused = false;
   let musicDisposed = false;
-  let musicGraphAttempted = false;
 
   let musicEndingActive = false;
   let musicEndingFinished = false;
@@ -103,6 +105,20 @@
 
   let musicRateDuration = MUSIC.transitionTime;
   let musicVolumeDuration = MUSIC.transitionTime;
+
+  let musicError = "";
+  let musicStatus = "INITIALIZING";
+
+  let musicLastDebugUpdate = 0;
+
+  const musicUnlockEvents = [
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "touchend",
+    "click",
+    "keydown"
+  ];
 
   function musicClamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
@@ -126,8 +142,7 @@
       musicProgress(now, musicRateStartTime, musicRateDuration)
     );
 
-    return musicStartRate +
-      (musicTargetRate - musicStartRate) * t;
+    return musicStartRate + (musicTargetRate - musicStartRate) * t;
   }
 
   function getMusicVolume(now) {
@@ -135,8 +150,7 @@
       musicProgress(now, musicVolumeStartTime, musicVolumeDuration)
     );
 
-    return musicStartVolume +
-      (musicTargetVolume - musicStartVolume) * t;
+    return musicStartVolume + (musicTargetVolume - musicStartVolume) * t;
   }
 
   function setMusicRate(rate, duration, now = performance.now()) {
@@ -159,119 +173,15 @@
     musicVolumeDuration = duration;
   }
 
-  function initializeMusicGraph() {
-    if (musicGraphAttempted || !musicAudio) return;
-
-    musicGraphAttempted = true;
-
-    const AudioContextClass =
-      window.AudioContext || window.webkitAudioContext;
-
-    if (!AudioContextClass) return;
-
-    try {
-      musicContext = new AudioContextClass();
-      musicGain = musicContext.createGain();
-
-      musicGain.gain.value = musicCurrentVolume;
-
-      musicSource = musicContext.createMediaElementSource(musicAudio);
-
-      musicSource.connect(musicGain);
-      musicGain.connect(musicContext.destination);
-
-      musicAudio.volume = 1;
-
-    } catch (error) {
-      console.warn("Music audio graph:", error);
-
-      if (musicSource && musicContext) {
-        try {
-          musicSource.disconnect();
-          musicSource.connect(musicContext.destination);
-        } catch (error) {}
-      }
-
-      musicGain = null;
-      musicAudio.volume = musicCurrentVolume;
-    }
-  }
-
-  function resumeMusicContext() {
-    if (!musicContext || musicContext.state === "running") return;
-
-    musicContext.resume().catch(() => {});
-  }
-
-  function playMusic() {
-    if (
-      !musicAudio ||
-      musicDisposed ||
-      musicEndingFinished ||
-      musicManuallyPaused
-    ) return;
-
-    initializeMusicGraph();
-    resumeMusicContext();
-
-    if (!musicAudio.paused || musicPlayPending) return;
-
-    musicPlayPending = true;
-
-    try {
-      Promise.resolve(musicAudio.play()).then(() => {
-        musicPlayPending = false;
-
-        if (
-          musicDisposed ||
-          musicEndingFinished ||
-          musicManuallyPaused
-        ) {
-          musicAudio.pause();
-          return;
-        }
-
-        musicStarted = true;
-        musicAutoplayBlocked = false;
-
-      }).catch(error => {
-        musicPlayPending = false;
-
-        musicAutoplayBlocked =
-          error.name === "NotAllowedError";
-
-        if (
-          error.name !== "NotAllowedError" &&
-          error.name !== "AbortError"
-        ) {
-          console.warn("Music playback:", error);
-        }
-      });
-
-    } catch (error) {
-      musicPlayPending = false;
-      console.warn("Music playback:", error);
-    }
-  }
-
-  function unlockMusic() {
-    if (
-      musicDisposed ||
-      musicEndingFinished ||
-      musicManuallyPaused
-    ) return;
-
-    playMusic();
-  }
-
   function applyMusicRate(rate) {
     if (!musicAudio) return;
-
     if (Math.abs(musicAudio.playbackRate - rate) < 0.0005) return;
 
     try {
       musicAudio.playbackRate = rate;
-    } catch (error) {}
+    } catch (error) {
+      musicError = error.message || String(error);
+    }
   }
 
   function applyMusicVolume(volume) {
@@ -279,14 +189,73 @@
 
     volume = musicClamp(volume, 0, 1);
 
-    if (musicGain && musicContext) {
-      musicGain.gain.setValueAtTime(
-        volume,
-        musicContext.currentTime
-      );
-    } else {
+    if (Math.abs(musicAudio.volume - volume) < 0.0005) return;
+
+    try {
       musicAudio.volume = volume;
+    } catch (error) {
+      musicError = error.message || String(error);
     }
+  }
+
+  function getMusicWorld() {
+    return typeof currentWorld === "undefined"
+      ? "Scene_1"
+      : currentWorld;
+  }
+
+  function playMusic() {
+    if (!musicAudio || musicDisposed || musicEndingFinished || musicManuallyPaused) return;
+    if (musicStarted && !musicAudio.paused) return;
+
+    musicStatus = "STARTING";
+
+    try {
+      const result = musicAudio.play();
+
+      Promise.resolve(result).then(() => {
+        if (musicDisposed || musicEndingFinished || musicManuallyPaused) {
+          musicAudio.pause();
+          return;
+        }
+
+        musicStarted = true;
+        musicAutoplayBlocked = false;
+
+        musicStatus = "PLAYING";
+        musicError = "";
+
+      }).catch(error => {
+        if (musicDisposed || musicEndingFinished) return;
+        if (error.name === "AbortError") return;
+        if (musicStarted && !musicAudio.paused) return;
+
+        musicAutoplayBlocked = error.name === "NotAllowedError";
+
+        musicStatus = musicAutoplayBlocked
+          ? "WAITING FOR INTERACTION"
+          : "PLAYBACK ERROR";
+
+        musicError = error.message || String(error);
+
+        if (!musicAutoplayBlocked) {
+          console.warn("Music playback:", error);
+        }
+      });
+
+    } catch (error) {
+      musicStatus = "PLAYBACK ERROR";
+      musicError = error.message || String(error);
+
+      console.warn("Music playback:", error);
+    }
+  }
+
+  function unlockMusic(event) {
+    if (musicDisposed || musicEndingFinished || musicManuallyPaused) return;
+    if (event && !event.isTrusted) return;
+
+    playMusic();
   }
 
   function beginEndingMusic(now = performance.now()) {
@@ -320,6 +289,8 @@
     applyMusicVolume(0);
 
     musicAudio?.pause();
+
+    musicStatus = "ENDING COMPLETE";
   }
 
   function changeMusicWorld(world, now) {
@@ -328,8 +299,7 @@
       return;
     }
 
-    const wasEnding =
-      musicEndingActive || musicEndingFinished;
+    const wasEnding = musicEndingActive || musicEndingFinished;
 
     musicEndingActive = false;
     musicEndingFinished = false;
@@ -351,12 +321,66 @@
     }
   }
 
+  function createMusicDebugPanel() {
+    if (!MUSIC_DEBUG) return;
+
+    musicDebugPanel = document.createElement("div");
+
+    Object.assign(musicDebugPanel.style, {
+      position:"fixed",
+      top:"12px",
+      right:"12px",
+      maxWidth:"min(360px,85vw)",
+      padding:"12px",
+      background:"rgba(0,0,0,.85)",
+      color:"#9affad",
+      font:"12px monospace",
+      whiteSpace:"pre-wrap",
+      overflowWrap:"anywhere",
+      lineHeight:"1.5",
+      pointerEvents:"none",
+      zIndex:"10020"
+    });
+
+    document.body.appendChild(musicDebugPanel);
+  }
+
+  function updateMusicDebugPanel(now) {
+    if (!musicDebugPanel || !musicAudio) return;
+    if (now - musicLastDebugUpdate < 150) return;
+
+    musicLastDebugUpdate = now;
+
+    const readyStates = [
+      "NO DATA",
+      "METADATA",
+      "CURRENT DATA",
+      "FUTURE DATA",
+      "ENOUGH DATA"
+    ];
+
+    musicDebugPanel.textContent = [
+      "MUSIC DEBUG",
+      "Status: " + musicStatus,
+      "World: " + getMusicWorld(),
+      "Playing: " + (!musicAudio.paused),
+      "Muted: " + musicAudio.muted,
+      "Ready: " + readyStates[musicAudio.readyState],
+      "Network: " + musicAudio.networkState,
+      "Time: " + musicAudio.currentTime.toFixed(2) + "s",
+      "Rate: " + musicAudio.playbackRate.toFixed(3),
+      "Target Rate: " + musicTargetRate.toFixed(3),
+      "Volume: " + musicAudio.volume.toFixed(3),
+      "Target Volume: " + musicTargetVolume.toFixed(3),
+      "Source: " + musicAudio.src,
+      musicError ? "Error: " + musicError : ""
+    ].filter(Boolean).join("\n");
+  }
+
   function updateMusic(now) {
     if (musicDisposed || !musicAudio) return;
 
-    const world = typeof currentWorld === "undefined"
-      ? "Scene_1"
-      : currentWorld;
+    const world = getMusicWorld();
 
     if (world !== musicPreviousWorld) {
       musicPreviousWorld = world;
@@ -381,15 +405,13 @@
       }
     }
 
+    updateMusicDebugPanel(now);
+
     musicAnimationID = requestAnimationFrame(updateMusic);
   }
 
   function handleMusicVisibility() {
-    if (
-      !document.hidden &&
-      !musicEndingFinished &&
-      !musicManuallyPaused
-    ) {
+    if (!document.hidden && !musicEndingFinished && !musicManuallyPaused) {
       playMusic();
     }
   }
@@ -407,24 +429,10 @@
       musicAudio.pause();
       musicAudio.removeAttribute("src");
       musicAudio.load();
+      musicAudio.remove();
     }
 
-    try {
-      musicSource?.disconnect();
-      musicGain?.disconnect();
-
-      if (musicContext && musicContext.state !== "closed") {
-        musicContext.close().catch(() => {});
-      }
-    } catch (error) {}
-
-    for (const type of [
-      "pointerdown",
-      "pointerup",
-      "touchend",
-      "click",
-      "keydown"
-    ]) {
+    for (const type of musicUnlockEvents) {
       window.removeEventListener(type, unlockMusic, true);
     }
 
@@ -432,6 +440,8 @@
       "visibilitychange",
       handleMusicVisibility
     );
+
+    musicDebugPanel?.remove();
   }
 
   function initializeMusic() {
@@ -439,19 +449,19 @@
 
     musicInitialized = true;
 
-    musicAudio = new Audio();
+    musicAudio = document.createElement("audio");
 
-    musicAudio.src = new URL(
-      MUSIC.file,
-      document.baseURI
-    ).href;
-
+    musicAudio.id = "portfolio-background-music";
     musicAudio.preload = "auto";
     musicAudio.loop = MUSIC.loop;
     musicAudio.volume = MUSIC.volume;
+    musicAudio.muted = false;
 
     musicAudio.playbackRate = 1;
     musicAudio.defaultPlaybackRate = 1;
+
+    musicAudio.setAttribute("playsinline", "");
+    musicAudio.setAttribute("webkit-playsinline", "");
 
     if ("preservesPitch" in musicAudio) {
       musicAudio.preservesPitch = MUSIC.preservePitch;
@@ -465,19 +475,29 @@
       musicAudio.mozPreservesPitch = MUSIC.preservePitch;
     }
 
+    Object.assign(musicAudio.style, {
+      position:"fixed",
+      width:"1px",
+      height:"1px",
+      opacity:"0",
+      pointerEvents:"none",
+      left:"0",
+      top:"0"
+    });
+
+    document.body.appendChild(musicAudio);
+
     const now = performance.now();
 
     musicRateStartTime = now;
     musicVolumeStartTime = now;
 
-    for (const type of [
-      "pointerdown",
-      "pointerup",
-      "touchend",
-      "click",
-      "keydown"
-    ]) {
-      window.addEventListener(type, unlockMusic, true);
+    for (const type of musicUnlockEvents) {
+      window.addEventListener(
+        type,
+        unlockMusic,
+        {capture:true, passive:true}
+      );
     }
 
     document.addEventListener(
@@ -485,12 +505,70 @@
       handleMusicVisibility
     );
 
+    musicAudio.addEventListener("loadstart", () => {
+      musicStatus = "LOADING AUDIO";
+    });
+
+    musicAudio.addEventListener("loadedmetadata", () => {
+      console.log(
+        "Music metadata loaded:",
+        musicAudio.duration,
+        musicAudio.src
+      );
+    });
+
+    musicAudio.addEventListener("canplay", () => {
+      if (!musicStarted && !musicEndingFinished) {
+        musicStatus = musicAutoplayBlocked
+          ? "WAITING FOR INTERACTION"
+          : "READY";
+
+        if (!musicAutoplayBlocked) {
+          playMusic();
+        }
+      }
+    });
+
+    musicAudio.addEventListener("playing", () => {
+      musicStarted = true;
+      musicAutoplayBlocked = false;
+      musicStatus = "PLAYING";
+      musicError = "";
+    });
+
+    musicAudio.addEventListener("waiting", () => {
+      if (!musicEndingFinished) {
+        musicStatus = "BUFFERING";
+      }
+    });
+
+    musicAudio.addEventListener("pause", () => {
+      musicStatus = musicEndingFinished
+        ? "ENDING COMPLETE"
+        : "PAUSED";
+    });
+
     musicAudio.addEventListener("error", () => {
+      const code = musicAudio.error?.code || 0;
+
+      const messages = {
+        1:"MEDIA ABORTED",
+        2:"NETWORK ERROR",
+        3:"AUDIO DECODE ERROR",
+        4:"SOURCE NOT SUPPORTED OR FILE NOT FOUND"
+      };
+
+      musicStatus = "LOAD ERROR";
+
+      musicError =
+        messages[code] ||
+        musicAudio.error?.message ||
+        "UNKNOWN AUDIO ERROR";
+
       console.error(
         "Music load failed:",
-        musicAudio.src,
-        musicAudio.error?.message ||
-        musicAudio.error?.code
+        musicError,
+        musicAudio.src
       );
     });
 
@@ -522,14 +600,19 @@
       },
 
       getState:() => ({
-        world:currentWorld,
+        world:getMusicWorld(),
+        status:musicStatus,
+        error:musicError,
+        source:musicAudio.src,
         playing:!musicAudio.paused,
         started:musicStarted,
         autoplayBlocked:musicAutoplayBlocked,
-        audioContextState:musicContext?.state || "unavailable",
-        currentRate:musicCurrentRate,
+        muted:musicAudio.muted,
+        readyState:musicAudio.readyState,
+        networkState:musicAudio.networkState,
+        currentRate:musicAudio.playbackRate,
         targetRate:musicTargetRate,
-        currentVolume:musicCurrentVolume,
+        currentVolume:musicAudio.volume,
         targetVolume:musicTargetVolume,
         currentTime:musicAudio.currentTime,
         endingActive:musicEndingActive,
@@ -538,6 +621,12 @@
 
       dispose:disposeMusic
     };
+
+    createMusicDebugPanel();
+
+    musicAudio.src = MUSIC.file;
+
+    musicAudio.load();
 
     playMusic();
 
@@ -595,20 +684,14 @@
     pressedKeys.clear();
 
     for (const id of [lookPointer, artPointer]) {
-      if (
-        id !== null &&
-        canvas.elt.hasPointerCapture?.(id)
-      ) {
+      if (id !== null && canvas.elt.hasPointerCapture?.(id)) {
         try {
           canvas.elt.releasePointerCapture(id);
         } catch (error) {}
       }
     }
 
-    if (
-      joystickID !== null &&
-      joystickBase?.hasPointerCapture?.(joystickID)
-    ) {
+    if (joystickID !== null && joystickBase?.hasPointerCapture?.(joystickID)) {
       try {
         joystickBase.releasePointerCapture(joystickID);
       } catch (error) {}
@@ -623,8 +706,7 @@
 
     artKeys.clear();
 
-    document.getElementById("portfolio-run")
-      ?.classList.remove("active");
+    document.getElementById("portfolio-run")?.classList.remove("active");
 
     if (document.pointerLockElement === canvas.elt) {
       document.exitPointerLock?.();
@@ -676,11 +758,9 @@
   portalOpeningContains = function(x) {
     const center = (PORTAL.left + PORTAL.right) / 2;
 
-    const clearance =
-      DOOR.width / 2 - player.radius - 5;
+    const clearance = DOOR.width / 2 - player.radius - 5;
 
-    const padding =
-      player.radius + PORTAL_TRANSITION.edgePadding;
+    const padding = player.radius + PORTAL_TRANSITION.edgePadding;
 
     const left = Math.max(
       center - clearance,
@@ -795,8 +875,7 @@
       for (const p of state.doors) {
         const target = p.open ? DOOR.openAngle : 0;
 
-        p.panelAngle +=
-          (target - p.panelAngle) * factor;
+        p.panelAngle += (target - p.panelAngle) * factor;
 
         if (Math.abs(target - p.panelAngle) < 0.001) {
           p.panelAngle = target;
@@ -819,24 +898,13 @@
     for (const p of state.doors) {
       const local = doorLocal(p, x, z);
 
-      if (
-        Math.abs(local.z) >=
-        DOOR.depth + player.radius
-      ) continue;
-
-      if (
-        Math.abs(local.x) >=
-        DOOR.width / 2 + player.radius + 10
-      ) continue;
+      if (Math.abs(local.z) >= DOOR.depth + player.radius) continue;
+      if (Math.abs(local.x) >= DOOR.width / 2 + player.radius + 10) continue;
 
       if (!portalOpeningContains(local.x)) return false;
       if (!doorPassable(state, p)) return false;
 
-      const before = doorLocal(
-        p,
-        player.x,
-        player.z
-      );
+      const before = doorLocal(p, player.x, player.z);
 
       if (before.z > PORTAL.frontZ + EPS) return false;
     }
@@ -876,8 +944,7 @@
         1
       );
 
-      const hitX =
-        before.x + (after.x - before.x) * t;
+      const hitX = before.x + (after.x - before.x) * t;
 
       if (!portalOpeningContains(hitX)) continue;
 
@@ -900,11 +967,7 @@
     if (!arrival) {
       if (p.returnDoor) return false;
 
-      arrival = makeReturnDoor(
-        from,
-        destination,
-        p
-      );
+      arrival = makeReturnDoor(from, destination, p);
 
       targetState.doors.push(arrival);
     }
@@ -956,11 +1019,7 @@
         !scenes[getDoorDestination(currentWorld, p)]
       ) return false;
 
-      const local = doorLocal(
-        p,
-        player.x,
-        player.z
-      );
+      const local = doorLocal(p, player.x, player.z);
 
       if (
         local.z >= PORTAL.frontZ ||
@@ -968,8 +1027,7 @@
         Math.abs(local.x) > 900
       ) return false;
 
-      const center =
-        (PORTAL.left + PORTAL.right) / 2;
+      const center = (PORTAL.left + PORTAL.right) / 2;
 
       const dx = p.x +
         Math.cos(p.angle) * center +
@@ -981,30 +1039,17 @@
         Math.cos(p.angle) * PORTAL.frontZ -
         player.z;
 
-      const dy =
-        (PORTAL.top + PORTAL.bottom) / 2 -
-        player.y;
+      const dy = (PORTAL.top + PORTAL.bottom) / 2 - player.y;
 
-      const forward =
-        dx * sy * cp +
-        dy * sp -
-        dz * cy * cp;
+      const forward = dx * sy * cp + dy * sp - dz * cy * cp;
 
-      const right =
-        dx * cy + dz * sy;
+      const right = dx * cy + dz * sy;
 
-      const down =
-        -dx * sy * sp +
-        dy * cp +
-        dz * cy * sp;
+      const down = -dx * sy * sp + dy * cp + dz * cy * sp;
 
       return forward >= -radius &&
-        Math.abs(right) <=
-          forward * tanH +
-          radius * Math.hypot(1, tanH) &&
-        Math.abs(down) <=
-          forward * tanV +
-          radius * Math.hypot(1, tanV);
+        Math.abs(right) <= forward * tanH + radius * Math.hypot(1, tanH) &&
+        Math.abs(down) <= forward * tanV + radius * Math.hypot(1, tanV);
     });
   }
 
@@ -1088,18 +1133,11 @@
       : null;
 
     if (p) {
-      const local = doorLocal(
-        p,
-        player.x,
-        player.z
-      );
+      const local = doorLocal(p, player.x, player.z);
 
       const distance = PORTAL.frontZ - local.z;
 
-      if (
-        distance < 8 &&
-        portalOpeningContains(local.x)
-      ) {
+      if (distance < 8 && portalOpeningContains(local.x)) {
         near = Math.max(
           0.05,
           Math.min(2, distance * 0.25)
@@ -1120,10 +1158,7 @@
   };
 
   copySketchFrame = function(name, source) {
-    const result = original.copySketchFrame(
-      name,
-      source
-    );
+    const result = original.copySketchFrame(name, source);
 
     if (result) cachedFrames.add(name);
 
@@ -1157,17 +1192,13 @@
   drawSketchPlane = function(name, clipPlane = null) {
     if (name === "Scene_0") return;
 
-    return original.drawSketchPlane(
-      name,
-      clipPlane
-    );
+    return original.drawSketchPlane(name, clipPlane);
   };
 
   function insidePasswordRange() {
     const t = ENDING.passwordTrigger;
 
-    const bodyY =
-      player.y + player.height / 2 - 5;
+    const bodyY = player.y + player.height / 2 - 5;
 
     return Math.abs(player.x - t.x) <= t.w / 2 &&
       Math.abs(bodyY - t.y) <= t.h / 2 &&
@@ -1192,14 +1223,11 @@
 
     const state = levelStates[currentWorld];
 
-    const forwardCount =
-      state?.doors.filter(p => !p.returnDoor).length || 0;
+    const forwardCount = state?.doors.filter(p => !p.returnDoor).length || 0;
 
-    const returnCount =
-      state?.doors.filter(p => p.returnDoor).length || 0;
+    const returnCount = state?.doors.filter(p => p.returnDoor).length || 0;
 
-    const openCount =
-      state?.doors.filter(p => p.open).length || 0;
+    const openCount = state?.doors.filter(p => p.open).length || 0;
 
     hud.elt.innerHTML = hud.elt.innerHTML
       .replace(/Recorded: [^<]*<br\s*\/?\s*>/i, "")
@@ -1300,10 +1328,7 @@
 
     passwordMessage = document.createElement("div");
 
-    passwordMessage.setAttribute(
-      "aria-live",
-      "polite"
-    );
+    passwordMessage.setAttribute("aria-live", "polite");
 
     Object.assign(passwordMessage.style, {
       fontSize:"14px",
@@ -1338,9 +1363,7 @@
       const code = passwordInput.value;
 
       if (!/^\d{4}$/.test(code)) {
-        passwordMessage.textContent =
-          "ENTER FOUR DIGITS";
-
+        passwordMessage.textContent = "ENTER FOUR DIGITS";
         return;
       }
 
@@ -1353,8 +1376,7 @@
         passwordInput.disabled = true;
         passwordSubmit.disabled = true;
 
-        passwordMessage.textContent =
-          "INCORRECT CODE";
+        passwordMessage.textContent = "INCORRECT CODE";
 
         setTimeout(restartAfterWrong, 900);
       }
@@ -1391,10 +1413,7 @@
   }
 
   function showPassword() {
-    if (
-      locked() ||
-      currentWorld !== "Scene_0"
-    ) return;
+    if (locked() || currentWorld !== "Scene_0") return;
 
     mode = "password";
 
@@ -1421,9 +1440,7 @@
     passwordPanel.style.display = "none";
 
     for (const state of Object.values(levelStates)) {
-      state.doors = state.doors.filter(
-        p => !p.returnDoor
-      );
+      state.doors = state.doors.filter(p => !p.returnDoor);
 
       closeDoors(state);
     }
@@ -1443,8 +1460,7 @@
     flashlightOn = false;
     blocked = false;
 
-    document.getElementById("portfolio-light")
-      ?.classList.remove("active");
+    document.getElementById("portfolio-light")?.classList.remove("active");
 
     resetSketchFrames();
 
@@ -1498,10 +1514,7 @@
       const manager = new THREE.LoadingManager();
 
       manager.onError = url => {
-        console.warn(
-          "Cabin resource failed:",
-          url
-        );
+        console.warn("Cabin resource failed:", url);
       };
 
       const loader = new loaderModule.FBXLoader(manager);
@@ -1518,9 +1531,7 @@
       const bounds = new THREE.Box3().setFromObject(object);
 
       if (bounds.isEmpty()) {
-        throw new Error(
-          "Cabin model has no geometry"
-        );
+        throw new Error("Cabin model has no geometry");
       }
 
       endingAsset = {
@@ -1617,11 +1628,9 @@
           : Math.min(window.devicePixelRatio || 1, 1.5)
       );
 
-      endingRenderer.outputColorSpace =
-        THREE.SRGBColorSpace;
+      endingRenderer.outputColorSpace = THREE.SRGBColorSpace;
 
-      endingRenderer.toneMapping =
-        THREE.ACESFilmicToneMapping;
+      endingRenderer.toneMapping = THREE.ACESFilmicToneMapping;
 
       endingRenderer.toneMappingExposure = 1.15;
 
@@ -1629,8 +1638,7 @@
 
       pivot.add(object);
 
-      pivot.position.copy(center)
-        .multiplyScalar(-1);
+      pivot.position.copy(center).multiplyScalar(-1);
 
       const cabin = new THREE.Group();
 
@@ -1681,18 +1689,14 @@
 
       document.body.appendChild(element);
 
-      element.addEventListener(
-        "webglcontextlost",
-        e => {
-          e.preventDefault();
+      element.addEventListener("webglcontextlost", e => {
+        e.preventDefault();
 
-          endingNotice.style.display = "flex";
-          endingNotice.style.opacity = "1";
+        endingNotice.style.display = "flex";
+        endingNotice.style.opacity = "1";
 
-          endingNotice.textContent =
-            "ENDING WEBGL CONTEXT LOST";
-        }
-      );
+        endingNotice.textContent = "ENDING WEBGL CONTEXT LOST";
+      });
 
       resizeEnding();
 
@@ -1730,10 +1734,7 @@
   }
 
   function updateEndingFade(elapsed) {
-    if (
-      !endingNotice ||
-      endingNotice.textContent
-    ) return;
+    if (!endingNotice || endingNotice.textContent) return;
 
     const t = Math.min(
       1,
@@ -1750,22 +1751,16 @@
   }
 
   function renderEnding() {
-    if (
-      !endingRenderer ||
-      !endingCamera ||
-      !endingScene
-    ) return;
+    if (!endingRenderer || !endingCamera || !endingScene) return;
 
     const elapsed = Math.max(
       0,
       (performance.now() - endingStarted) / 1000
     );
 
-    const travel =
-      1 - Math.exp(-elapsed / ENDING.motionTime);
+    const travel = 1 - Math.exp(-elapsed / ENDING.motionTime);
 
-    const vertical =
-      ENDING.cameraFOV * Math.PI / 360;
+    const vertical = ENDING.cameraFOV * Math.PI / 360;
 
     const horizontal = Math.atan(
       Math.tan(vertical) * endingCamera.aspect
@@ -1774,13 +1769,9 @@
     const startDistance = endingRadius /
       Math.sin(Math.min(vertical, horizontal)) * 1.12;
 
-    const distance =
-      startDistance +
-      ENDING.retreatDistance * travel;
+    const distance = startDistance + ENDING.retreatDistance * travel;
 
-    const elevation =
-      startDistance * 0.10 +
-      ENDING.riseDistance * travel;
+    const elevation = startDistance * 0.10 + ENDING.riseDistance * travel;
 
     endingCamera.position.set(
       Math.sin(ENDING.cameraAngle) * distance,
@@ -1817,17 +1808,11 @@
 
     if (sceneStatus !== "LOADED") return;
 
-    if (
-      !endingPrefetched &&
-      currentWorld === "Scene_0"
-    ) {
+    if (!endingPrefetched && currentWorld === "Scene_0") {
       endingPrefetched = true;
 
       loadEndingAsset().catch(error => {
-        console.warn(
-          "Ending preload failed:",
-          error
-        );
+        console.warn("Ending preload failed:", error);
       });
     }
 
@@ -1853,11 +1838,7 @@
   };
 
   tryDoor = function() {
-    if (
-      locked() ||
-      sceneStatus !== "LOADED" ||
-      artMode
-    ) return;
+    if (locked() || sceneStatus !== "LOADED" || artMode) return;
 
     const state = levelStates[currentWorld];
     const p = findInteractableDoor()?.door;
