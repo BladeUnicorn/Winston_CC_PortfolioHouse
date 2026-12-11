@@ -1894,3 +1894,275 @@
   };
 
 })();
+
+;(() => {
+  const MUSIC_PROTECTION = {
+    checkInterval:200,
+    resumeInterval:500,
+    transitionGraceTime:1500,
+    stallThreshold:2500,
+    debug:false
+  };
+
+  let protectedAudio = null;
+  let protectedController = null;
+
+  let previousWorld = null;
+  let previousTime = 0;
+  let previousProgressTime = performance.now();
+  let lastTransitionTime = -Infinity;
+  let lastResumeTime = -Infinity;
+
+  let resumePending = false;
+  let hasPlayed = false;
+  let disposed = false;
+
+  let protectionTimer = null;
+
+  function logMusic(...args) {
+    if (MUSIC_PROTECTION.debug) {
+      console.log("[Music Protection]", ...args);
+    }
+  }
+
+  function getController() {
+    return window.__portfolioMusic || null;
+  }
+
+  function getState() {
+    try {
+      return protectedController?.getState() || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function canRecover() {
+    const state = getState();
+
+    if (!state || !protectedAudio || disposed) return false;
+    if (state.endingFinished || document.hidden) return false;
+    if (protectedAudio.error || protectedAudio.ended) return false;
+    if (!hasPlayed && !state.started) return false;
+
+    return true;
+  }
+
+  function resumeMusic(reason) {
+    if (!canRecover() || resumePending) return;
+
+    const now = performance.now();
+
+    if (now - lastResumeTime < MUSIC_PROTECTION.resumeInterval) return;
+
+    lastResumeTime = now;
+    resumePending = true;
+
+    logMusic("Recovering:", reason);
+
+    try {
+      Promise.resolve(protectedAudio.play()).then(() => {
+        resumePending = false;
+
+        const state = getState();
+
+        if (disposed || state?.endingFinished) {
+          protectedAudio.pause();
+          return;
+        }
+
+        previousProgressTime = performance.now();
+
+        logMusic("Playback restored");
+
+      }).catch(error => {
+        resumePending = false;
+
+        logMusic("Recovery failed:", error.message);
+      });
+
+    } catch (error) {
+      resumePending = false;
+
+      logMusic("Recovery failed:", error.message);
+    }
+  }
+
+  function handlePlaying() {
+    hasPlayed = true;
+    previousProgressTime = performance.now();
+
+    logMusic("Playing");
+  }
+
+  function handlePause() {
+    if (!canRecover()) return;
+
+    logMusic("Unexpected pause");
+
+    resumeMusic("pause event");
+  }
+
+  function handleWaiting() {
+    logMusic("Buffering");
+  }
+
+  function handleCanPlay() {
+    if (canRecover() && protectedAudio.paused) {
+      resumeMusic("audio ready");
+    }
+  }
+
+  function handleInteraction(event) {
+    if (!event.isTrusted) return;
+
+    if (canRecover() && protectedAudio.paused) {
+      resumeMusic("user interaction");
+    }
+  }
+
+  function detachAudio() {
+    if (!protectedAudio) return;
+
+    protectedAudio.removeEventListener("playing", handlePlaying);
+    protectedAudio.removeEventListener("pause", handlePause);
+    protectedAudio.removeEventListener("waiting", handleWaiting);
+    protectedAudio.removeEventListener("canplay", handleCanPlay);
+  }
+
+  function attachAudio(controller) {
+    if (!controller?.audio) return;
+
+    detachAudio();
+
+    protectedController = controller;
+    protectedAudio = controller.audio;
+
+    const state = getState();
+
+    hasPlayed = !!state?.started || !protectedAudio.paused;
+
+    previousTime = protectedAudio.currentTime;
+    previousWorld = state?.world || null;
+    previousProgressTime = performance.now();
+
+    resumePending = false;
+
+    protectedAudio.addEventListener("playing", handlePlaying);
+    protectedAudio.addEventListener("pause", handlePause);
+    protectedAudio.addEventListener("waiting", handleWaiting);
+    protectedAudio.addEventListener("canplay", handleCanPlay);
+
+    logMusic("Protection attached");
+  }
+
+  function updateProtection() {
+    if (disposed) return;
+
+    const controller = getController();
+
+    if (!controller?.audio) return;
+
+    if (protectedAudio !== controller.audio) {
+      attachAudio(controller);
+    }
+
+    const state = getState();
+
+    if (!state || !protectedAudio) return;
+
+    const now = performance.now();
+
+    if (state.started) {
+      hasPlayed = true;
+    }
+
+    if (state.world !== previousWorld) {
+      previousWorld = state.world;
+      lastTransitionTime = now;
+      previousProgressTime = now;
+
+      logMusic("World changed:", state.world);
+    }
+
+    if (state.endingFinished) {
+      if (!protectedAudio.paused) {
+        protectedAudio.pause();
+      }
+
+      return;
+    }
+
+    if (!canRecover()) return;
+
+    if (protectedAudio.paused) {
+      resumeMusic("periodic playback check");
+      return;
+    }
+
+    const currentTime = protectedAudio.currentTime;
+
+    if (Math.abs(currentTime - previousTime) > 0.005) {
+      previousTime = currentTime;
+      previousProgressTime = now;
+      return;
+    }
+
+    const transitionElapsed = now - lastTransitionTime;
+    const stalledTime = now - previousProgressTime;
+
+    if (transitionElapsed < MUSIC_PROTECTION.transitionGraceTime) return;
+    if (stalledTime < MUSIC_PROTECTION.stallThreshold) return;
+
+    if (protectedAudio.readyState >= 3 && !protectedAudio.seeking) {
+      previousProgressTime = now;
+
+      resumeMusic("playback stalled");
+    }
+  }
+
+  function handleVisibility() {
+    if (!document.hidden) {
+      previousProgressTime = performance.now();
+
+      updateProtection();
+    }
+  }
+
+  function disposeProtection() {
+    if (disposed) return;
+
+    disposed = true;
+
+    clearInterval(protectionTimer);
+
+    detachAudio();
+
+    document.removeEventListener("visibilitychange", handleVisibility);
+
+    window.removeEventListener("pointerdown", handleInteraction, true);
+    window.removeEventListener("pointerup", handleInteraction, true);
+    window.removeEventListener("keydown", handleInteraction, true);
+    window.removeEventListener("touchend", handleInteraction, true);
+  }
+
+  window.addEventListener("pointerdown", handleInteraction, true);
+  window.addEventListener("pointerup", handleInteraction, true);
+  window.addEventListener("keydown", handleInteraction, true);
+  window.addEventListener("touchend", handleInteraction, true);
+
+  document.addEventListener("visibilitychange", handleVisibility);
+
+  window.addEventListener("pagehide", event => {
+    if (!event.persisted) {
+      disposeProtection();
+    }
+  });
+
+  protectionTimer = setInterval(
+    updateProtection,
+    MUSIC_PROTECTION.checkInterval
+  );
+
+  updateProtection();
+})();
